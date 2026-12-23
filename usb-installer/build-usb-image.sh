@@ -124,6 +124,7 @@ printf '%s\n%s\n' "${MAIN_REPO}" "${COMM_REPO}" > "${ROOTFS}/etc/apk/repositorie
     dhcpcd \
     iproute2 \
     wireless-regdb \
+    linux-firmware-none \
     linux-lts
 
 # Ensure busybox symlinks and required binaries are present in rootfs
@@ -226,6 +227,7 @@ install -m 0755 "${SCRIPT_DIR}/init" "${ROOTFS}/init"
 install -m 0755 "${SCRIPT_DIR}/wizard.py" "${ROOTFS}/usr/local/bin/falco-wizard.py"
 
 echo "=== 4. Packing initramfs-falco.gz ==="
+du -sh "${ROOTFS}"/* 2>/dev/null | sort -h || true
 (
   cd "${ROOTFS}"
   find . -print0 | cpio --null -o --format=newc 2>/dev/null | gzip -9 > "${WORK}/initramfs-falco.gz"
