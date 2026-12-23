@@ -301,6 +301,7 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           CRDYBOOT_SHA: ${{ needs.build.outputs.crdyboot_sha }}
           CRDYBOOT_SHORT_SHA: ${{ needs.build.outputs.crdyboot_short_sha }}
           CUSTOM_TAG: ${{ inputs.release_tag }}
