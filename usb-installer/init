@@ -17,16 +17,18 @@ mdev -s 2>/dev/null || true
 ip link set lo up 2>/dev/null || true
 
 # Mount efivarfs so efibootmgr can read and update UEFI NVRAM
-modprobe efivarfs 2>/dev/null || true
+modprobe efivarfs || true
 if [ -d /sys/firmware/efi/efivars ]; then
-  mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null || true
+  mount -t efivarfs efivarfs /sys/firmware/efi/efivars || true
 fi
 
 # Autoload PCI/USB/ACPI/input/storage/network drivers via modalias (2 passes for nested buses)
 for _pass in 1 2; do
   find /sys/devices -name modalias -exec cat {} + 2>/dev/null \
     | sort -u \
-    | xargs -r modprobe -abq 2>/dev/null || true
+    | while IFS= read -r alias; do
+        [ -n "$alias" ] && modprobe -bq "$alias" 2>/dev/null || true
+      done
   mdev -s 2>/dev/null || true
   sleep 1
 done
@@ -55,10 +57,14 @@ for _i in 1 2 3 4 5 6 7 8 9 10 11 12; do
 done
 
 if [ -n "$USB_DEV" ] && [ -b "$USB_DEV" ]; then
-  mount -t vfat -o rw,umask=0022,shortname=mixed "$USB_DEV" /mnt/usb 2>/dev/null || \
+  mount -t vfat -o rw,umask=0022,shortname=mixed "$USB_DEV" /mnt/usb || \
     echo "WARNING: Failed to mount $USB_DEV at /mnt/usb"
 else
   echo "WARNING: Could not find partition with label FALCO_USB"
+  echo "--- Diagnostics: blkid / lsblk / lsmod ---"
+  blkid || true
+  lsblk || true
+  lsmod | head -n 30 || true
 fi
 
 # Prefer the writable wizard on the USB partition (so self-updates can upgrade it),

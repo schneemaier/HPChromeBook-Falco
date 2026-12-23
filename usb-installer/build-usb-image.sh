@@ -197,7 +197,14 @@ do
   rm -rf "${MODDIR:?}/${prune}"
 done
 
-depmod -b "${ROOTFS}" "${KVER}"
+# Rebuild module dependency maps using Alpine's own kmod depmod inside the rootfs
+# (Ubuntu 24.04's host depmod expects merged /usr/lib/modules and differs from Alpine's /lib/modules).
+rm -f "${ROOTFS}/lib/modules/${KVER}"/modules.*
+chroot "${ROOTFS}" /sbin/depmod -a "${KVER}"
+echo "--- Verify kmod & modules.dep in rootfs ---"
+ls -la "${ROOTFS}/sbin/modprobe" "${ROOTFS}/lib/modules/${KVER}/modules.dep"
+chroot "${ROOTFS}" /sbin/modprobe --version
+grep -E "efivarfs|usb-storage|xhci-pci|ath9k|vfat" "${ROOTFS}/lib/modules/${KVER}/modules.dep" | head -n 10 || true
 
 # Prune docs, caches, and Python stdlib test suites
 rm -rf \
