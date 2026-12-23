@@ -1,6 +1,66 @@
 # ChromeOS Flex Touchpad Fix for HP Chromebook 14 (`falco`)
 
-This folder contains the build workflow scripts and installer to restore the built-in Cypress APA I2C touchpad (`CYAP0000:00`) on an **HP Chromebook 14 (`falco`)** running **ChromeOS Flex (`reven`)** with **MrChromebox UEFI Full ROM firmware**.
+This folder contains the automated GitHub Actions build workflow and Ubuntu installer to restore the built-in Cypress APA I2C touchpad (`CYAP0000:00`) on an **HP Chromebook 14 (`falco`)** running **ChromeOS Flex (`reven`)** with **MrChromebox UEFI Full ROM firmware**.
+
+---
+
+## Quick Install (from Latest GitHub Release)
+
+You do **not** need to compile anything yourself. Boot your HP Chromebook 14 into an **Ubuntu Live USB** (with Wi-Fi connected) and run:
+
+### 1. Download & Verify the Latest Release Bundle
+
+```bash
+curl -fLO https://github.com/schneemaier/HPChromeBook-Falco/releases/latest/download/falco-crdyboot.zip
+unzip falco-crdyboot.zip -d falco-crdyboot
+cd falco-crdyboot
+chmod +x install.sh inject_vbpubk.py
+sha256sum -c SHA256SUMS.txt
+sudo apt update && sudo apt install -y efibootmgr
+```
+
+The zip bundle includes:
+- `crdybootx64-standard.efi` — Touchpad fix only *(Recommended)*
+- `crdybootx64-devmode.efi` — Touchpad fix + Developer Mode (`crosh` `shell` + `sudo`)
+- `SHA256SUMS.txt`
+- `install.sh` and `inject_vbpubk.py`
+
+> **Important:** Always install using `install.sh`—do **not** copy the raw `.efi` directly onto your EFI partition. The installer extracts your device's real Google production `.vbpubk` public key from stock `/efi/boot/crdybootx64.efi` and injects it into the custom binary so vboot signature verification remains enabled.
+
+### 2. Choose Your Variant & Install
+
+#### Option A: Standard — Touchpad Fix Only (No Developer Mode) *(Recommended)*
+
+```bash
+sudo ./install.sh --variant standard --dry-run
+sudo ./install.sh --variant standard
+```
+
+#### Option B: Developer Mode — Touchpad Fix + `crosh` `shell` / `sudo`
+
+```bash
+sudo ./install.sh --variant devmode --dry-run
+sudo ./install.sh --variant devmode
+```
+
+#### Installing Both Side-by-Side
+
+You can install **both** variants so you can pick either one from MrChromebox's boot menu (`ESC` → Boot Manager):
+
+```bash
+sudo ./install.sh --variant devmode
+sudo ./install.sh --variant standard   # Installed last -> becomes the default boot entry
+```
+
+> **Note:** If auto-detection doesn't find your internal SSD, pass `--disk /dev/sda` explicitly.
+
+### 3. Reboot & Verify in ChromeOS Flex
+
+1. Reboot and remove the Ubuntu USB drive.
+2. ChromeOS Flex should boot automatically and the built-in touchpad should work immediately at the sign-in screen.
+3. To confirm, open `chrome://system` → expand **`dmesg`** and check:
+   - `Kernel command line:` ends with `initcall_blacklist=chromeos_laptop_init` (and `cros_debug lsm=...` if using Dev Mode).
+   - `input: Cypress APA Trackpad (cyapa)` appears with no `failed to request threaded irq: -22` or `-16` errors.
 
 ---
 
@@ -39,84 +99,6 @@ Because ChromeOS Flex's kernel and rootfs are **untouched**, automatic ChromeOS 
 
 ---
 
-## Step 1: Build the Binaries on GitHub Actions
-
-1. Open your repository on GitHub → **Actions** tab → **Build Falco crdyboot (ChromeOS Flex Touchpad Fix)**.
-2. Click **Run workflow**:
-   - Leave `crdyboot_ref` at the pinned tested upstream commit (or set `main` to track latest upstream).
-   - Optionally check **`Publish a GitHub Release with both EFI binaries`** if you want permanent download links under **Releases**.
-3. Wait ~3–5 minutes for the workflow to finish, then download the artifact zip (`falco-crdyboot-<sha>.zip`) or the Release files.
-
-The bundle contains:
-- `crdybootx64-standard.efi`
-- `crdybootx64-devmode.efi`
-- `SHA256SUMS.txt`
-- `install.sh`
-- `inject_vbpubk.py`
-
----
-
-## Step 2: Install from Ubuntu (Live USB)
-
-Boot your HP Chromebook 14 into Ubuntu (Live USB works—just connect to Wi-Fi or copy the downloaded zip onto the USB), open a terminal, and unzip the artifact:
-
-```bash
-unzip falco-crdyboot-*.zip -d falco-crdyboot
-cd falco-crdyboot
-chmod +x install.sh inject_vbpubk.py
-sha256sum -c SHA256SUMS.txt
-```
-
-Ensure `efibootmgr` is installed:
-
-```bash
-sudo apt update && sudo apt install -y efibootmgr
-```
-
-### Option A: Standard (Touchpad Fix Only — No Developer Mode) *(Recommended)*
-
-First test with `--dry-run` (reads ESP read-only, makes no changes):
-
-```bash
-sudo ./install.sh --variant standard --dry-run
-```
-
-Then install:
-
-```bash
-sudo ./install.sh --variant standard
-```
-
-### Option B: Developer Mode (Touchpad Fix + `crosh` `shell` / `sudo`)
-
-```bash
-sudo ./install.sh --variant devmode --dry-run
-sudo ./install.sh --variant devmode
-```
-
-### Installing Both Side-by-Side
-
-You can install **both** variants so you can pick either one from MrChromebox's boot menu (`ESC` → Boot Manager):
-
-```bash
-sudo ./install.sh --variant devmode
-sudo ./install.sh --variant standard   # Installed last -> becomes the default boot entry
-```
-
-> **Note:** If auto-detection doesn't find your internal SSD, pass `--disk /dev/sda` explicitly.
-
----
-
-## Step 3: Verify in ChromeOS Flex
-
-1. Reboot and remove the Ubuntu USB drive.
-2. ChromeOS Flex should boot automatically and the built-in touchpad should work immediately at the sign-in screen.
-3. To confirm, open `chrome://system` → expand **`dmesg`** and check:
-   - `Kernel command line:` ends with `initcall_blacklist=chromeos_laptop_init` (and `cros_debug lsm=...` if using Dev Mode).
-   - `input: Cypress APA Trackpad (cyapa)` appears with no `failed to request threaded irq: -22` or `-16` errors.
-
----
-
 ## Maintenance & Troubleshooting
 
 ### Booting Stock ChromeOS Flex (Fallback)
@@ -133,7 +115,6 @@ If ChromeOS Flex ever fails to boot via `ChromeOS Flex (Falco Fix)` after a majo
    ```bash
    sudo ./install.sh --rekey
    ```
-3. If upstream `crdyboot` itself needs updating (for example, a much larger future kernel), re-run the GitHub Actions workflow with `crdyboot_ref` set to `main` and re-run `install.sh`.
 
 ### Complete Uninstall
 To remove all custom files and UEFI boot entries cleanly:
@@ -141,3 +122,13 @@ To remove all custom files and UEFI boot entries cleanly:
 ```bash
 sudo ./install.sh --uninstall
 ```
+
+---
+
+## Building & Publishing Releases (Maintainers)
+
+- **CI builds:** Pushes to `main` touching `flex-crdyboot/` or [`.github/workflows/build-crdyboot.yml`](../.github/workflows/build-crdyboot.yml) build and verify both variants as Actions artifacts without publishing a Release.
+- **Publishing a new Release:**
+  - **Tag push (recommended):** Push a `v*` tag (for example `git tag v1.0.0 && git push origin v1.0.0`). GitHub Actions automatically builds both variants, bundles `falco-crdyboot.zip`, and publishes the GitHub Release.
+  - **Manual dispatch:** Open **Actions → Build Falco crdyboot → Run workflow**, optionally set `crdyboot_ref` (e.g. `main` or a commit SHA), and check **`Publish a GitHub Release`**.
+- **Monthly upstream monitoring:** [`.github/workflows/check-upstream-crdyboot.yml`](../.github/workflows/check-upstream-crdyboot.yml) runs on the 1st of each month (and can also be triggered manually). When new commits appear in upstream `chromiumos/platform/crdyboot`, it runs an automated test patch + compile against upstream `main` and opens (or updates) a GitHub Issue labeled `upstream-update` with the build result and commit summary.

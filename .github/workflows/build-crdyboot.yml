@@ -19,9 +19,14 @@ on:
         default: ""
         type: string
   push:
+    branches:
+      - main
+    tags:
+      - "v*"
     paths:
       - "flex-crdyboot/patch_crdyboot.py"
       - "flex-crdyboot/inject_vbpubk.py"
+      - "flex-crdyboot/install.sh"
       - ".github/workflows/build-crdyboot.yml"
 
 permissions:
@@ -48,7 +53,8 @@ jobs:
             libssl-dev \
             make \
             git \
-            python3
+            python3 \
+            zip
 
       - name: Clone upstream crdyboot and matching vboot_reference
         env:
@@ -150,6 +156,12 @@ jobs:
             cd dist
             sha256sum crdybootx64-standard.efi crdybootx64-devmode.efi > SHA256SUMS.txt
             cat SHA256SUMS.txt
+            zip -9 falco-crdyboot.zip \
+              crdybootx64-standard.efi \
+              crdybootx64-devmode.efi \
+              SHA256SUMS.txt \
+              install.sh \
+              inject_vbpubk.py
           )
 
       - name: Upload build artifacts
@@ -164,35 +176,60 @@ jobs:
             dist/inject_vbpubk.py
           if-no-files-found: error
 
-      - name: Publish GitHub Release (optional)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release }}
+      - name: Publish GitHub Release
+        if: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release) }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CUSTOM_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_FULL: ${{ github.ref }}
         run: |
           set -euo pipefail
-          TAG="${CUSTOM_TAG}"
-          if [ -z "${TAG}" ]; then
+          if [[ "${REF_FULL}" == refs/tags/v* ]]; then
+            TAG="${REF_NAME}"
+          elif [ -n "${CUSTOM_TAG}" ]; then
+            TAG="${CUSTOM_TAG}"
+          else
             TAG="crdyboot-falco-$(date -u +%Y%m%d)-${CRDYBOOT_SHORT_SHA}"
           fi
 
+          SUMS="$(cat dist/SHA256SUMS.txt)"
+          cat > release-notes.md <<EOF
+          Patched upstream \`crdyboot\` (\`${CRDYBOOT_SHA}\`) for **HP Chromebook 14 (\`falco\`)** running ChromeOS Flex 6.12+ (M146+) on MrChromebox UEFI firmware.
+
+          Both binaries keep **vboot kernel signature verification enabled**. Always install using \`install.sh\` (do **not** copy the raw \`.efi\` directly) so your device's stock Google \`.vbpubk\` public key is injected automatically.
+
+          ### Included Variants
+          - **\`crdybootx64-standard.efi\`** *(Recommended)* — Touchpad fix only (no Developer Mode):
+            \`initcall_blacklist=chromeos_laptop_init\`
+          - **\`crdybootx64-devmode.efi\`** — Touchpad fix + Developer Mode (\`crosh\` \`shell\` + \`sudo\`):
+            \`initcall_blacklist=chromeos_laptop_init cros_debug lsm=capability,yama,loadpin,safesetid,chromiumos,selinux\`
+
+          ### Quick Install from Ubuntu (Live USB)
+          \`\`\`bash
+          curl -fLO https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/falco-crdyboot.zip
+          unzip falco-crdyboot.zip -d falco-crdyboot && cd falco-crdyboot
+          sha256sum -c SHA256SUMS.txt
+          sudo apt update && sudo apt install -y efibootmgr
+          sudo ./install.sh --variant standard --dry-run
+          sudo ./install.sh --variant standard
+          \`\`\`
+          *(Replace \`standard\` with \`devmode\` for Developer Mode, or install both side-by-side.)*
+
+          ### SHA-256 Checksums
+          \`\`\`text
+          ${SUMS}
+          \`\`\`
+
+          See [\`flex-crdyboot/README.md\`](https://github.com/${GITHUB_REPOSITORY}/blob/main/flex-crdyboot/README.md) for root-cause details, re-keying after Google key rotations, and uninstall/rollback instructions.
+          EOF
+
           gh release create "${TAG}" \
+            dist/falco-crdyboot.zip \
             dist/crdybootx64-standard.efi \
             dist/crdybootx64-devmode.efi \
             dist/SHA256SUMS.txt \
             dist/install.sh \
             dist/inject_vbpubk.py \
-            --title "Falco crdyboot (${TAG})" \
-            --notes "$(cat <<EOF
-          Patched upstream \`crdyboot\` (\`${CRDYBOOT_SHA}\`) for HP Chromebook 14 (\`falco\`) running ChromeOS Flex on MrChromebox UEFI.
-
-          Both binaries keep **vboot kernel signature verification enabled** (you must inject your stock \`.vbpubk\` key using \`install.sh\`):
-
-          - **\`crdybootx64-standard.efi\`** — Touchpad fix only (no Developer Mode):
-            \`initcall_blacklist=chromeos_laptop_init\`
-          - **\`crdybootx64-devmode.efi\`** — Touchpad fix + Developer Mode (\`crosh\` \`shell\` + \`sudo\`):
-            \`initcall_blacklist=chromeos_laptop_init cros_debug lsm=capability,yama,loadpin,safesetid,chromiumos,selinux\`
-
-          See \`flex-crdyboot/README.md\` for installation instructions.
-          EOF
-          )"
+            --title "Falco crdyboot ${TAG}" \
+            --notes-file release-notes.md

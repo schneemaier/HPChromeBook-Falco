@@ -1,0 +1,199 @@
+name: Check Upstream crdyboot Updates
+
+on:
+  schedule:
+    # Run at 09:00 UTC on the 1st of every month.
+    - cron: "0 9 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check-upstream:
+    name: Check upstream crdyboot & run test build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compare pinned crdyboot SHA against upstream main
+        id: compare
+        run: |
+          set -euo pipefail
+
+          PINNED_SHA="$(python3 - <<'PY'
+          import pathlib, re
+          wf = pathlib.Path(".github/workflows/build-crdyboot.yml").read_text(encoding="utf-8")
+          m = re.search(r'crdyboot_ref:.*?default:\s*"([0-9a-f]{40})"', wf, re.S)
+          if not m:
+              raise SystemExit("ERROR: Could not find pinned 40-char crdyboot_ref default in build-crdyboot.yml")
+          print(m.group(1))
+          PY
+          )"
+
+          echo "Pinned crdyboot SHA: ${PINNED_SHA}"
+
+          rm -rf build-src
+          git clone https://chromium.googlesource.com/chromiumos/platform/crdyboot build-src/crdyboot
+
+          UPSTREAM_SHA="$(git -C build-src/crdyboot rev-parse HEAD)"
+          UPSTREAM_SHORT="$(git -C build-src/crdyboot rev-parse --short=10 HEAD)"
+          UPSTREAM_DATE="$(git -C build-src/crdyboot show -s --format=%cs HEAD)"
+          UPSTREAM_VER="$(python3 - <<'PY'
+          import pathlib, re
+          toml = pathlib.Path("build-src/crdyboot/crdyboot/Cargo.toml").read_text(encoding="utf-8")
+          m = re.search(r'^version\s*=\s*"([^"]+)"', toml, re.M)
+          print(m.group(1) if m else "unknown")
+          PY
+          )"
+
+          echo "Upstream main SHA:   ${UPSTREAM_SHA} (crdyboot v${UPSTREAM_VER}, ${UPSTREAM_DATE})"
+
+          {
+            echo "pinned_sha=${PINNED_SHA}"
+            echo "upstream_sha=${UPSTREAM_SHA}"
+            echo "upstream_short=${UPSTREAM_SHORT}"
+            echo "upstream_date=${UPSTREAM_DATE}"
+            echo "upstream_ver=${UPSTREAM_VER}"
+          } >> "$GITHUB_OUTPUT"
+
+          if [ "${PINNED_SHA}" = "${UPSTREAM_SHA}" ]; then
+            echo "has_update=false" >> "$GITHUB_OUTPUT"
+            echo "Already up to date with upstream crdyboot."
+            exit 0
+          fi
+
+          COMMIT_COUNT="$(git -C build-src/crdyboot rev-list --count "${PINNED_SHA}..${UPSTREAM_SHA}" 2>/dev/null || echo "unknown")"
+          echo "has_update=true" >> "$GITHUB_OUTPUT"
+          echo "commit_count=${COMMIT_COUNT}" >> "$GITHUB_OUTPUT"
+
+          git -C build-src/crdyboot log --oneline -n 15 "${PINNED_SHA}..${UPSTREAM_SHA}" > upstream-commits.txt || \
+            git -C build-src/crdyboot log --oneline -n 15 HEAD > upstream-commits.txt
+          echo "Found ${COMMIT_COUNT} new upstream commit(s)."
+
+      - name: Install build dependencies (only when upstream has updates)
+        if: steps.compare.outputs.has_update == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang \
+            llvm \
+            lld \
+            libclang-dev \
+            pkg-config \
+            libssl-dev \
+            make \
+            git \
+            python3
+
+      - name: Test patch and compile against upstream main
+        id: test_build
+        if: steps.compare.outputs.has_update == 'true'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+
+          # Clone matching vboot_reference revision from upstream's xtask/src/setup.rs
+          python3 - <<'PY'
+          import pathlib, re, subprocess
+          setup_rs = pathlib.Path("build-src/crdyboot/xtask/src/setup.rs").read_text(encoding="utf-8")
+          repo_m = re.search(r'const\s+VBOOT_REFERENCE_REPO\s*:\s*&str\s*=\s*"([^"]+)"', setup_rs, re.S)
+          rev_m = re.search(r'const\s+VBOOT_REFERENCE_REV\s*:\s*&str\s*=\s*"([^"]+)"', setup_rs, re.S)
+          if not repo_m or not rev_m:
+              raise SystemExit("ERROR: Could not parse VBOOT_REFERENCE_REPO/REV from xtask/src/setup.rs")
+          repo, rev = repo_m.group(1), rev_m.group(1)
+          dest = pathlib.Path("build-src/crdyboot/third_party/vboot_reference")
+          subprocess.run(["git", "clone", repo, str(dest)], check=True)
+          subprocess.run(["git", "-C", str(dest), "fetch", "origin", rev], check=True)
+          subprocess.run(["git", "-C", str(dest), "checkout", rev], check=True)
+          PY
+
+          (
+            cd build-src/crdyboot
+            rustup show
+            rustup target add x86_64-unknown-uefi
+          )
+
+          mkdir -p dist-test
+          for VARIANT in standard devmode; do
+            git -C build-src/crdyboot checkout -- crdyboot/src/linux.rs
+            python3 flex-crdyboot/patch_crdyboot.py \
+              --crdyboot-dir build-src/crdyboot \
+              --variant "${VARIANT}"
+            (
+              cd build-src/crdyboot
+              CC=clang cargo build \
+                --release \
+                --package crdyboot \
+                --target x86_64-unknown-uefi
+            )
+            OUT_FILE="dist-test/crdybootx64-${VARIANT}.efi"
+            cp build-src/crdyboot/target/x86_64-unknown-uefi/release/crdyboot.efi "${OUT_FILE}"
+            python3 flex-crdyboot/inject_vbpubk.py verify --efi "${OUT_FILE}" --variant "${VARIANT}"
+          done
+
+      - name: Open or update GitHub Issue for upstream crdyboot update
+        if: steps.compare.outputs.has_update == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PINNED_SHA: ${{ steps.compare.outputs.pinned_sha }}
+          UPSTREAM_SHA: ${{ steps.compare.outputs.upstream_sha }}
+          UPSTREAM_SHORT: ${{ steps.compare.outputs.upstream_short }}
+          UPSTREAM_DATE: ${{ steps.compare.outputs.upstream_date }}
+          UPSTREAM_VER: ${{ steps.compare.outputs.upstream_ver }}
+          COMMIT_COUNT: ${{ steps.compare.outputs.commit_count }}
+          TEST_OUTCOME: ${{ steps.test_build.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+
+          # Ensure the tracking label exists.
+          gh label create "upstream-update" \
+            --description "Upstream chromiumos/platform/crdyboot update notification" \
+            --color "0e8a16" 2>/dev/null || true
+
+          if [ "${TEST_OUTCOME}" = "success" ]; then
+            BUILD_STATUS="PASSED (both \`standard\` and \`devmode\` patched, compiled, and passed verification cleanly)"
+          else
+            BUILD_STATUS="FAILED (patch or build needs attention — inspect the Actions run log)"
+          fi
+
+          COMMITS="$(cat upstream-commits.txt)"
+          TITLE="Upstream crdyboot update available (v${UPSTREAM_VER} / ${UPSTREAM_SHORT})"
+
+          cat > issue-body.md <<EOF
+          New upstream commits were detected in [\`chromiumos/platform/crdyboot\`](https://chromium.googlesource.com/chromiumos/platform/crdyboot).
+
+          | Field | Value |
+          |---|---|
+          | **Currently pinned SHA** | \`${PINNED_SHA}\` |
+          | **Latest upstream \`main\`** | \`${UPSTREAM_SHA}\` (${UPSTREAM_DATE}) |
+          | **Upstream \`crdyboot\` version** | \`${UPSTREAM_VER}\` |
+          | **New commits** | ${COMMIT_COUNT} |
+          | **Automated test build** | ${BUILD_STATUS} |
+          | **Workflow run** | ${RUN_URL} |
+
+          ### Recent Upstream Commits (up to 15)
+          \`\`\`text
+          ${COMMITS}
+          \`\`\`
+
+          ### How to Test & Release
+          1. Go to **Actions → Build Falco crdyboot → Run workflow** and set \`crdyboot_ref\` to \`${UPSTREAM_SHA}\` (leave \`publish_release\` unchecked while testing).
+          2. Test the artifact on your HP Chromebook 14 (\`falco\`).
+          3. Once verified, update the default \`crdyboot_ref\` in \`.github/workflows/build-crdyboot.yml\` to \`${UPSTREAM_SHA}\` and push a new version tag (e.g. \`v1.1.0\`) to publish a Release.
+          EOF
+
+          # Avoid opening duplicate issues: update an existing open upstream-update issue if one exists.
+          EXISTING_NUM="$(gh issue list --label "upstream-update" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "${EXISTING_NUM}" ]; then
+            echo "Updating existing open upstream-update issue #${EXISTING_NUM}..."
+            gh issue edit "${EXISTING_NUM}" --title "${TITLE}" --body-file issue-body.md
+            gh issue comment "${EXISTING_NUM}" --body "Monthly check refreshed for upstream \`${UPSTREAM_SHORT}\` (test build: **${TEST_OUTCOME}**): ${RUN_URL}"
+          else
+            echo "Creating new upstream-update issue..."
+            gh issue create --title "${TITLE}" --label "upstream-update" --body-file issue-body.md
+          fi
