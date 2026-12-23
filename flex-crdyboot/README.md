@@ -4,6 +4,8 @@ This folder contains the automated GitHub Actions build workflow and Ubuntu inst
 
 > **Disclaimer:** Installing a custom UEFI bootloader modifies your EFI System Partition and UEFI NVRAM boot order. Provided **"AS IS" without warranty of any kind** under the [BSD 3-Clause License](../LICENSE)—use at your own risk.
 
+> **Tip (Easiest Method):** Prefer a guided menu with no Ubuntu Live USB or terminal commands? Use our tiny (~93 MB) bootable USB / SD card installer instead: **[`usb-installer/README.md`](../usb-installer/README.md)**.
+
 ---
 
 ## Quick Install (from Latest GitHub Release)
