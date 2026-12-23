@@ -8,3 +8,13 @@ Resources and fixes for the **HP Chromebook 14 (`falco`, Intel Haswell Celeron 2
   - **Standard variant**: touchpad fix only (`initcall_blacklist=chromeos_laptop_init`), keeping vboot signature checks, `dm-verity`, `LoadPin`, `Lockdown`, `Landlock`, and `SELinux` intact.
   - **Dev Mode variant**: touchpad fix + Developer Mode (`cros_debug` and Landlock disabled so `crosh` `shell` + `sudo` work), keeping vboot signature checks intact.
 - **`overlay-falco/`, `chipset-hsw/`, `project-freon/`** — Archived legacy ChromiumOS board overlays for reference.
+
+## Credits & Disclosure
+
+The troubleshooting scripts, GitHub Actions workflows, and documentation in [`flex-crdyboot/`](flex-crdyboot/README.md) were created with assistance from **Google Antigravity** and tested/verified on real HP Chromebook 14 (`falco`) hardware.
+
+## License & Disclaimer
+
+Licensed under the [BSD 3-Clause License](LICENSE). Compiled `crdyboot` binaries and the archived board overlays remain under their respective ChromiumOS BSD 3-Clause copyrights.
+
+> **Disclaimer:** This software, bootloader build workflow, and installation instructions modify UEFI boot entries and EFI System Partition files. Everything in this repository is provided **"AS IS" without warranty of any kind** (see [LICENSE](LICENSE))—use at your own risk and always back up important data before making boot changes.

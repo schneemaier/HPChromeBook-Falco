@@ -2,6 +2,8 @@
 
 This folder contains the automated GitHub Actions build workflow and Ubuntu installer to restore the built-in Cypress APA I2C touchpad (`CYAP0000:00`) on an **HP Chromebook 14 (`falco`)** running **ChromeOS Flex (`reven`)** with **MrChromebox UEFI Full ROM firmware**.
 
+> **Disclaimer:** Installing a custom UEFI bootloader modifies your EFI System Partition and UEFI NVRAM boot order. Provided **"AS IS" without warranty of any kind** under the [BSD 3-Clause License](../LICENSE)—use at your own risk.
+
 ---
 
 ## Quick Install (from Latest GitHub Release)

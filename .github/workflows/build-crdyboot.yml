@@ -147,9 +147,10 @@ jobs:
             python3 flex-crdyboot/inject_vbpubk.py verify --efi "${OUT_FILE}" --variant "${VARIANT}"
           done
 
-          # Include installer helpers alongside binaries for convenience.
+          # Include installer helpers and LICENSE alongside binaries (required by BSD-3-Clause).
           cp flex-crdyboot/install.sh dist/install.sh
           cp flex-crdyboot/inject_vbpubk.py dist/inject_vbpubk.py
+          cp LICENSE dist/LICENSE
           chmod +x dist/install.sh dist/inject_vbpubk.py
 
           (
@@ -161,7 +162,8 @@ jobs:
               crdybootx64-devmode.efi \
               SHA256SUMS.txt \
               install.sh \
-              inject_vbpubk.py
+              inject_vbpubk.py \
+              LICENSE
           )
 
       - name: Upload build artifacts
@@ -174,6 +176,7 @@ jobs:
             dist/SHA256SUMS.txt
             dist/install.sh
             dist/inject_vbpubk.py
+            dist/LICENSE
           if-no-files-found: error
 
       - name: Publish GitHub Release
@@ -221,6 +224,9 @@ jobs:
           ${SUMS}
           \`\`\`
 
+          ### License & Disclaimer
+          Distributed under the [BSD 3-Clause License](https://github.com/${GITHUB_REPOSITORY}/blob/main/LICENSE) (see bundled \`LICENSE\`). Provided **"AS IS" without warranty of any kind**—use at your own risk.
+
           See [\`flex-crdyboot/README.md\`](https://github.com/${GITHUB_REPOSITORY}/blob/main/flex-crdyboot/README.md) for root-cause details, re-keying after Google key rotations, and uninstall/rollback instructions.
           EOF
 
@@ -231,5 +237,6 @@ jobs:
             dist/SHA256SUMS.txt \
             dist/install.sh \
             dist/inject_vbpubk.py \
+            dist/LICENSE \
             --title "Falco crdyboot ${TAG}" \
             --notes-file release-notes.md
