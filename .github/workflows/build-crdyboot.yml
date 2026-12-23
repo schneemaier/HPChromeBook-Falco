@@ -230,13 +230,29 @@ jobs:
           See [\`flex-crdyboot/README.md\`](https://github.com/${GITHUB_REPOSITORY}/blob/main/flex-crdyboot/README.md) for root-cause details, re-keying after Google key rotations, and uninstall/rollback instructions.
           EOF
 
-          gh release create "${TAG}" \
-            dist/falco-crdyboot.zip \
-            dist/crdybootx64-standard.efi \
-            dist/crdybootx64-devmode.efi \
-            dist/SHA256SUMS.txt \
-            dist/install.sh \
-            dist/inject_vbpubk.py \
-            dist/LICENSE \
-            --title "Falco crdyboot ${TAG}" \
-            --notes-file release-notes.md
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists; updating assets and release notes in-place..."
+            gh release upload "${TAG}" \
+              dist/falco-crdyboot.zip \
+              dist/crdybootx64-standard.efi \
+              dist/crdybootx64-devmode.efi \
+              dist/SHA256SUMS.txt \
+              dist/install.sh \
+              dist/inject_vbpubk.py \
+              dist/LICENSE \
+              --clobber
+            gh release edit "${TAG}" \
+              --title "Falco crdyboot ${TAG}" \
+              --notes-file release-notes.md
+          else
+            gh release create "${TAG}" \
+              dist/falco-crdyboot.zip \
+              dist/crdybootx64-standard.efi \
+              dist/crdybootx64-devmode.efi \
+              dist/SHA256SUMS.txt \
+              dist/install.sh \
+              dist/inject_vbpubk.py \
+              dist/LICENSE \
+              --title "Falco crdyboot ${TAG}" \
+              --notes-file release-notes.md
+          fi
