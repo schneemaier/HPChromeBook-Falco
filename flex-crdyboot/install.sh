@@ -89,6 +89,26 @@ part_path() {
   fi
 }
 
+get_partlabel() {
+  local part="$1"
+  local val
+  val="$(lsblk -dn -o PARTLABEL "${part}" 2>/dev/null || true)"
+  if [[ -z "${val}" ]] && command -v blkid >/dev/null 2>&1; then
+    val="$(blkid -o value -s PARTLABEL "${part}" 2>/dev/null || true)"
+  fi
+  echo "${val}"
+}
+
+get_fstype() {
+  local part="$1"
+  local val
+  val="$(lsblk -dn -o FSTYPE "${part}" 2>/dev/null || true)"
+  if [[ -z "${val}" ]] && command -v blkid >/dev/null 2>&1; then
+    val="$(blkid -o value -s TYPE "${part}" 2>/dev/null || true)"
+  fi
+  echo "${val}"
+}
+
 auto_detect_disk() {
   local matches=()
   local dev
@@ -98,9 +118,9 @@ auto_detect_disk() {
     p2="$(part_path "${dev}" 2)"
     p12="$(part_path "${dev}" 12)"
     [[ -b "${p2}" && -b "${p12}" ]] || continue
-    lbl2="$(lsblk -dn -o PARTLABEL "${p2}" 2>/dev/null || true)"
-    lbl12="$(lsblk -dn -o PARTLABEL "${p12}" 2>/dev/null || true)"
-    fstype12="$(lsblk -dn -o FSTYPE "${p12}" 2>/dev/null || true)"
+    lbl2="$(get_partlabel "${p2}")"
+    lbl12="$(get_partlabel "${p12}")"
+    fstype12="$(get_fstype "${p12}")"
     if [[ "${lbl2}" == "KERN-A" && "${lbl12}" == "EFI-SYSTEM" && "${fstype12}" == "vfat" ]]; then
       matches+=("${dev}")
     fi
@@ -268,7 +288,7 @@ fi
 EFI_PART="$(part_path "${DISK}" 12)"
 [[ -b "${EFI_PART}" ]] || die "EFI-SYSTEM partition 12 not found at ${EFI_PART}"
 
-PART_FSTYPE="$(lsblk -dn -o FSTYPE "${EFI_PART}" 2>/dev/null || true)"
+PART_FSTYPE="$(get_fstype "${EFI_PART}")"
 [[ "${PART_FSTYPE}" == "vfat" ]] || die "${EFI_PART} has FSTYPE='${PART_FSTYPE}' (expected vfat)"
 
 echo "Target disk:      ${DISK}"

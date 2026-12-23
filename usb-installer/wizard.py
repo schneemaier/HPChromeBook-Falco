@@ -683,7 +683,7 @@ def show_status_header(payload_dir: pathlib.Path, online: bool) -> None:
     net_str = "ONLINE" if online else "OFFLINE"
     rw_str = "writable" if is_usb_writable(payload_dir) else "READ-ONLY"
     print("============================================================")
-    print("  HP Chromebook 14 (Falco) — ChromeOS Flex Touchpad Fix")
+    print("  HP Chromebook 14 (Falco) - ChromeOS Flex Touchpad Fix")
     print("============================================================")
     print(f"  USB Payload Version : {ver} ({rw_str})")
     print(f"  Network Status      : {net_str}")
@@ -749,6 +749,22 @@ def run_smoke_test(payload_dir: pathlib.Path) -> int:
     else:
         print("  framebuffer fb0 : OK (/dev/fb0 present)")
 
+    # Verify /dev/fd symlink and bash process substitution (< <(...)) work for install.sh
+    fd_res = run_cmd(["bash", "-c", "cat <(echo fd_ok)"], capture=True)
+    if fd_res.returncode != 0 or fd_res.stdout.strip() != "fd_ok":
+        errors.append(f"bash /dev/fd process substitution failed: {fd_res.stderr.strip()}")
+    else:
+        print("  bash /dev/fd    : OK")
+
+    # Verify lsblk PARTLABEL and FSTYPE detection on the mounted USB partition without udevd
+    blk_res = run_cmd(["blkid", "-L", "FALCO_USB"], capture=True)
+    usb_part = blk_res.stdout.strip()
+    if usb_part:
+        lbl_res = run_cmd(["lsblk", "-dn", "-o", "PARTLABEL,FSTYPE", usb_part], capture=True)
+        print(f"  lsblk {usb_part:10s}: {lbl_res.stdout.strip()!r}")
+        if "FALCO_USB" not in lbl_res.stdout or "vfat" not in lbl_res.stdout:
+            errors.append(f"lsblk PARTLABEL/FSTYPE incomplete on {usb_part}: {lbl_res.stdout!r}")
+
     if not is_usb_writable(payload_dir):
         errors.append(f"Payload dir {payload_dir} is not writable")
     else:
@@ -800,7 +816,7 @@ def main(argv: list[str] | None = None) -> int:
 
     clear_screen()
     print("============================================================")
-    print("  HP Chromebook 14 (Falco) — ChromeOS Flex Touchpad Fix")
+    print("  HP Chromebook 14 (Falco) - ChromeOS Flex Touchpad Fix")
     print("============================================================")
     print("  Provided 'AS IS' without warranty (BSD-3-Clause LICENSE).")
     print("  Stock ChromeOS Flex (/efi/boot/*) is never overwritten.")
@@ -834,7 +850,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             """
   Installation Options:
-    1) Install Standard Fix      (Touchpad fix only — NO Dev Mode) [Recommended]
+    1) Install Standard Fix      (Touchpad fix only - NO Dev Mode) [Recommended]
     2) Install Dev Mode Fix      (Touchpad fix + crosh shell & sudo)
     3) Install BOTH Side-by-Side (Standard + Dev Mode)
 
