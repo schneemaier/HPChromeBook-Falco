@@ -135,6 +135,7 @@ printf '%s\n%s\n' "${MAIN_REPO}" "${COMM_REPO}" > "${ROOTFS}/etc/apk/repositorie
     libusb \
     pciutils-libs \
     zlib \
+    musl-fts \
     linux-firmware-none \
     linux-lts
 
@@ -268,7 +269,6 @@ insmod fat
 insmod search_label
 insmod all_video
 insmod efi_gop
-insmod efi_uga
 insmod linux
 
 search --no-floppy --label --set=root FALCO_USB
