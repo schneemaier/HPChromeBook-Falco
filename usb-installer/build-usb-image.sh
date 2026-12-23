@@ -124,6 +124,17 @@ printf '%s\n%s\n' "${MAIN_REPO}" "${COMM_REPO}" > "${ROOTFS}/etc/apk/repositorie
     dhcpcd \
     iproute2 \
     wireless-regdb \
+    dmidecode \
+    tar \
+    coreutils \
+    grep \
+    sed \
+    pciutils \
+    usbutils \
+    which \
+    libusb \
+    pciutils-libs \
+    zlib \
     linux-firmware-none \
     linux-lts
 
@@ -131,7 +142,7 @@ printf '%s\n%s\n' "${MAIN_REPO}" "${COMM_REPO}" > "${ROOTFS}/etc/apk/repositorie
 if [[ ! -e "${ROOTFS}/sbin/mdev" || ! -e "${ROOTFS}/sbin/poweroff" ]]; then
   chroot "${ROOTFS}" /bin/busybox --install -s
 fi
-for bin in /bin/bash /usr/bin/python3 /usr/bin/curl /usr/bin/efibootmgr /bin/lsblk /sbin/blkid /usr/sbin/iw /sbin/wpa_supplicant; do
+for bin in /bin/bash /usr/bin/python3 /usr/bin/curl /usr/bin/efibootmgr /bin/lsblk /sbin/blkid /usr/sbin/iw /sbin/wpa_supplicant /usr/sbin/dmidecode /bin/tar /usr/bin/sha1sum /usr/bin/md5sum; do
   if [[ ! -e "${ROOTFS}${bin}" && ! -e "${ROOTFS}/usr${bin}" ]]; then
     # Search anywhere in rootfs PATH
     name="$(basename "${bin}")"
@@ -244,7 +255,13 @@ du -sh "${ROOTFS}"/* 2>/dev/null | sort -h || true
 )
 ls -lh "${WORK}/vmlinuz-lts" "${WORK}/initramfs-falco.gz"
 
-echo "=== 5. Building standalone GRUB x86_64 UEFI loader ==="
+echo "=== 5. Fetching offline MrChromebox scripts, tools, and Falco Full ROM(s) ==="
+MRCBX_STAGE="${WORK}/falco-mrchromebox"
+bash "${SCRIPT_DIR}/mrchromebox/sync-mrchromebox.sh" --dest "${MRCBX_STAGE}"
+install -m 0755 "${SCRIPT_DIR}/mrchromebox/run-mrchromebox.sh" "${MRCBX_STAGE}/run-mrchromebox.sh"
+install -m 0755 "${SCRIPT_DIR}/mrchromebox/sync-mrchromebox.sh" "${MRCBX_STAGE}/sync-mrchromebox.sh"
+
+echo "=== 6. Building standalone GRUB x86_64 UEFI loader ==="
 cat > "${WORK}/grub.cfg" <<'EOF'
 insmod part_gpt
 insmod fat
@@ -264,18 +281,18 @@ if [ -f ($root)/falco-payload/grub-extra.cfg ]; then
   source ($root)/falco-payload/grub-extra.cfg
 fi
 
-menuentry "Falco ChromeOS Flex Touchpad Fix Installer" {
-  linux ($root)/boot/vmlinuz-lts loglevel=3 fbcon=nodefer vt.global_cursor_default=1 console=tty0
+menuentry "Falco ChromeOS Flex Touchpad Fix & BIOS Utility" {
+  linux ($root)/boot/vmlinuz-lts loglevel=3 fbcon=nodefer iomem=relaxed vt.global_cursor_default=1 console=tty0
   initrd ($root)/boot/initramfs-falco.gz
 }
 
 menuentry "Falco Installer (Verbose Debug)" {
-  linux ($root)/boot/vmlinuz-lts loglevel=7 fbcon=nodefer vt.global_cursor_default=1 console=tty0 console=ttyS0,115200
+  linux ($root)/boot/vmlinuz-lts loglevel=7 fbcon=nodefer iomem=relaxed vt.global_cursor_default=1 console=tty0 console=ttyS0,115200
   initrd ($root)/boot/initramfs-falco.gz
 }
 
 menuentry "Falco Installer (Automated Smoke Test)" {
-  linux ($root)/boot/vmlinuz-lts quiet loglevel=3 fbcon=nodefer console=ttyS0,115200 falco.smoketest=1
+  linux ($root)/boot/vmlinuz-lts quiet loglevel=3 fbcon=nodefer iomem=relaxed console=ttyS0,115200 falco.smoketest=1
   initrd ($root)/boot/initramfs-falco.gz
 }
 EOF
@@ -286,7 +303,7 @@ grub-mkstandalone \
   "boot/grub/grub.cfg=${WORK}/grub.cfg"
 ls -lh "${WORK}/BOOTX64.EFI"
 
-echo "=== 6. Creating ${IMAGE_SIZE_MB} MiB GPT FAT32 UEFI USB image ==="
+echo "=== 7. Creating ${IMAGE_SIZE_MB} MiB GPT FAT32 UEFI USB image ==="
 mkdir -p "$(dirname "${OUTPUT_IMG}")"
 rm -f "${OUTPUT_IMG}"
 truncate -s "${IMAGE_SIZE_MB}M" "${OUTPUT_IMG}"
@@ -311,10 +328,10 @@ truncate -s "${PART_BYTES}" "${ESP_IMG}"
 mkfs.vfat -F 32 -n FALCO_USB "${ESP_IMG}" >/dev/null
 
 export MTOOLS_SKIP_CHECK=1
-mmd -i "${ESP_IMG}" ::/EFI ::/EFI/BOOT ::/boot ::/falco-payload
+mmd -i "${ESP_IMG}" ::/EFI ::/EFI/BOOT ::/boot ::/falco-payload ::/falco-backups
 
-mcopy -i "${ESP_IMG}" "${WORK}/BOOTX64.EFI"       ::/EFI/BOOT/BOOTX64.EFI
-mcopy -i "${ESP_IMG}" "${WORK}/vmlinuz-lts"       ::/boot/vmlinuz-lts
+mcopy -i "${ESP_IMG}" "${WORK}/BOOTX64.EFI"        ::/EFI/BOOT/BOOTX64.EFI
+mcopy -i "${ESP_IMG}" "${WORK}/vmlinuz-lts"        ::/boot/vmlinuz-lts
 mcopy -i "${ESP_IMG}" "${WORK}/initramfs-falco.gz" ::/boot/initramfs-falco.gz
 
 # Populate writable /falco-payload/ on the USB FAT32 partition
@@ -328,8 +345,11 @@ mcopy -i "${ESP_IMG}" "${PAYLOAD_DIR}/crdybootx64-devmode.efi"    ::/falco-paylo
 mcopy -i "${ESP_IMG}" "${PAYLOAD_DIR}/SHA256SUMS.txt"             ::/falco-payload/SHA256SUMS.txt
 mcopy -i "${ESP_IMG}" "${PAYLOAD_DIR}/LICENSE"                    ::/falco-payload/LICENSE
 
+# Populate writable /falco-mrchromebox/ cache (scripts, utils, Falco Full ROMs)
+mcopy -s -i "${ESP_IMG}" "${MRCBX_STAGE}" ::/
+
 echo "--- USB FAT32 contents ---"
-mdir -i "${ESP_IMG}" ::/ ::/EFI/BOOT ::/boot ::/falco-payload
+mdir -i "${ESP_IMG}" ::/ ::/EFI/BOOT ::/boot ::/falco-payload ::/falco-mrchromebox
 
 # Write ESP partition into the GPT image at sector 2048
 dd if="${ESP_IMG}" of="${OUTPUT_IMG}" bs=512 seek="${START_SECTOR}" conv=notrunc status=none

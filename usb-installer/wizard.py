@@ -30,6 +30,8 @@ import zipfile
 GITHUB_REPO = os.environ.get("FALCO_GITHUB_REPO", "schneemaier/HPChromeBook-Falco")
 USB_MOUNT = pathlib.Path(os.environ.get("FALCO_USB_MOUNT", "/mnt/usb"))
 PAYLOAD_DIR = pathlib.Path(os.environ.get("FALCO_PAYLOAD_DIR", str(USB_MOUNT / "falco-payload")))
+MRCBX_DIR = pathlib.Path(os.environ.get("FALCO_MRCBX_DIR", str(USB_MOUNT / "falco-mrchromebox")))
+BACKUP_DIR = pathlib.Path(os.environ.get("FALCO_BACKUP_DIR", str(USB_MOUNT / "falco-backups")))
 
 LABEL_ORIGINAL = "ChromeOS Flex"
 LABEL_STANDARD = "ChromeOS Flex (Falco Fix)"
@@ -678,14 +680,97 @@ def run_install_sh(payload_dir: pathlib.Path, extra_args: list[str]) -> bool:
     return res.returncode == 0
 
 
+def get_mrchromebox_version(mrcbx_dir: pathlib.Path) -> str:
+    vf = mrcbx_dir / "VERSION"
+    if vf.is_file():
+        return vf.read_text(encoding="utf-8").strip() or "unknown"
+    return "not cached"
+
+
+def mrchromebox_menu(mrcbx_dir: pathlib.Path, backup_dir: pathlib.Path) -> None:
+    runner = mrcbx_dir / "run-mrchromebox.sh"
+    if not runner.is_file():
+        print(f"ERROR: Missing {runner}")
+        pause()
+        return
+
+    while True:
+        clear_screen()
+        ver = get_mrchromebox_version(mrcbx_dir)
+        roms = sorted(mrcbx_dir.glob("firmware/full_rom/**/coreboot_edk2-falco-*.rom"))
+        backups = sorted(backup_dir.glob("*.rom")) if backup_dir.is_dir() else []
+
+        print("============================================================")
+        print("  MrChromebox UEFI Firmware Utility (Falco All-in-One)")
+        print("============================================================")
+        print(f"  Cached on USB/SD : {ver}")
+        print(f"  Cached Falco ROMs: {len(roms)}")
+        for r in roms:
+            print(f"    - {r.parent.name}/{r.name}")
+        print(f"  Saved Backups    : {len(backups)} (in {backup_dir})")
+        print("  Attribution      : https://mrchromebox.tech")
+        print("============================================================")
+        print(
+            """
+    1) Run MrChromebox OFFLINE (use cached Falco ROM & tools on USB/SD)
+    2) Update Cached MrChromebox Scripts & Falco ROM on USB/SD (Online)
+    3) Run MrChromebox ONLINE  (latest directly from mrchromebox.tech)
+    4) List Saved BIOS Backups on USB/SD
+    B) Back to Main Menu
+"""
+        )
+        choice = ask("Select an option [1-4 / B]: ").strip().lower()
+        if choice in ("b", ""):
+            return
+        elif choice == "1":
+            subprocess.run(["bash", str(runner), "--offline"])
+            pause()
+        elif choice == "2":
+            if not has_internet():
+                print("\nNo internet connection detected.")
+                if ask_yes_no("Connect to Wi-Fi now?", default_yes=True):
+                    if not setup_wifi_interactive():
+                        pause()
+                        continue
+                else:
+                    continue
+            subprocess.run(["bash", str(runner), "--update"])
+            pause()
+        elif choice == "3":
+            if not has_internet():
+                print("\nNo internet connection detected.")
+                if ask_yes_no("Connect to Wi-Fi now?", default_yes=True):
+                    if not setup_wifi_interactive():
+                        pause()
+                        continue
+                else:
+                    continue
+            subprocess.run(["bash", str(runner), "--online"])
+            pause()
+        elif choice == "4":
+            print(f"\nSaved BIOS backups in {backup_dir}:")
+            if backups:
+                for b in backups:
+                    sz = b.stat().st_size
+                    print(f"  - {b.name} ({sz // 1024} KiB)")
+            else:
+                print("  (none saved yet)")
+            pause()
+        else:
+            print("Unknown option.")
+            time.sleep(0.8)
+
+
 def show_status_header(payload_dir: pathlib.Path, online: bool) -> None:
     ver = get_local_version(payload_dir)
+    mrcbx_ver = get_mrchromebox_version(MRCBX_DIR)
     net_str = "ONLINE" if online else "OFFLINE"
     rw_str = "writable" if is_usb_writable(payload_dir) else "READ-ONLY"
     print("============================================================")
-    print("  HP Chromebook 14 (Falco) - ChromeOS Flex Touchpad Fix")
+    print("  HP Chromebook 14 (Falco) - Touchpad Fix & BIOS Utility")
     print("============================================================")
     print(f"  USB Payload Version : {ver} ({rw_str})")
+    print(f"  MrChromebox Cache   : {mrcbx_ver}")
     print(f"  Network Status      : {net_str}")
     try:
         boot_order, entries = parse_efibootmgr()
@@ -727,12 +812,34 @@ def run_smoke_test(payload_dir: pathlib.Path) -> int:
     print(f"Python: {sys.version.split()[0]}")
     print(f"Payload dir: {payload_dir}")
     print(f"Payload VERSION: {get_local_version(payload_dir)}")
+    print(f"MrChromebox VERSION: {get_mrchromebox_version(MRCBX_DIR)}")
 
-    for tool in ("bash", "python3", "efibootmgr", "curl", "iw", "wpa_supplicant", "lsblk", "unzip"):
+    for tool in (
+        "bash",
+        "python3",
+        "efibootmgr",
+        "curl",
+        "iw",
+        "wpa_supplicant",
+        "lsblk",
+        "unzip",
+        "dmidecode",
+        "tar",
+        "sha1sum",
+        "md5sum",
+        "lspci",
+    ):
         path = shutil.which(tool)
         print(f"  tool {tool:15s}: {path or 'MISSING'}")
         if not path:
             errors.append(f"Missing required tool: {tool}")
+
+    # Verify iomem=relaxed is active on the kernel command line for internal flashrom access
+    cmdline = pathlib.Path("/proc/cmdline").read_text(encoding="utf-8")
+    if "iomem=relaxed" not in cmdline:
+        errors.append("Missing iomem=relaxed in /proc/cmdline (required by flashrom)")
+    else:
+        print("  iomem=relaxed   : OK")
 
     efivars = pathlib.Path("/sys/firmware/efi/efivars")
     if not efivars.is_dir():
@@ -788,6 +895,52 @@ def run_smoke_test(payload_dir: pathlib.Path) -> int:
         else:
             print(f"  verify {variant:8s} : OK")
 
+    # Verify cached MrChromebox scripts, Falco Full ROM SHA-1, and musl utilities execution
+    if not (MRCBX_DIR / "run-mrchromebox.sh").is_file():
+        errors.append(f"Missing {MRCBX_DIR / 'run-mrchromebox.sh'}")
+    else:
+        roms = sorted(MRCBX_DIR.glob("firmware/full_rom/**/coreboot_edk2-falco-*.rom"))
+        if not roms:
+            errors.append("No cached coreboot_edk2-falco-*.rom found under falco-mrchromebox/")
+        else:
+            for rom in roms:
+                sha1 = rom.with_suffix(".rom.sha1")
+                sres = run_cmd(["sha1sum", "-c", sha1.name], capture=True) if False else subprocess.run(
+                    ["sha1sum", "-c", sha1.name], cwd=str(rom.parent), text=True, capture_output=True
+                )
+                if sres.returncode != 0:
+                    errors.append(f"MrChromebox ROM SHA-1 check failed for {rom.name}: {sres.stderr.strip()}")
+                else:
+                    print(f"  MrChromebox ROM : OK ({rom.parent.name}/{rom.name})")
+
+        # Verify musl binaries extract with GNU tar --no-same-owner and execute cleanly on Alpine
+        with tempfile.TemporaryDirectory(prefix="smoke-mrcbx-") as mtmp:
+            mtmp_p = pathlib.Path(mtmp)
+            for tarball, bin_name, flag in (
+                ("flashrom-musl.tar.gz", "flashrom", "-h"),
+                ("cbfstool-musl.tar.gz", "cbfstool", "--help"),
+                ("gbb_utility-musl.tar.gz", "gbb_utility", "--help"),
+            ):
+                tb = MRCBX_DIR / "util" / tarball
+                if not tb.is_file():
+                    errors.append(f"Missing MrChromebox utility tarball: {tb}")
+                    continue
+                tres = run_cmd(
+                    ["tar", "-zxf", str(tb), "--no-same-owner", "-C", str(mtmp_p)],
+                    capture=True,
+                )
+                if tres.returncode != 0:
+                    errors.append(f"Failed to extract {tarball}: {tres.stderr.strip()}")
+                    continue
+                bpath = mtmp_p / bin_name
+                bpath.chmod(0o755)
+                bres = run_cmd([str(bpath), flag], capture=True)
+                # Note: cbfstool/gbb_utility may return 0 or 1 on --help, but must not fail to exec (126/127)
+                if bres.returncode in (126, 127) or "not found" in bres.stderr.lower() or "error while loading" in bres.stderr.lower():
+                    errors.append(f"MrChromebox {bin_name} failed to execute (rc={bres.returncode}): {bres.stderr.strip()}")
+                else:
+                    print(f"  musl {bin_name:11s}: OK (rc={bres.returncode})")
+
     if errors:
         print("=== FALCO_USB_SMOKETEST_FAIL ===")
         for err in errors:
@@ -816,7 +969,7 @@ def main(argv: list[str] | None = None) -> int:
 
     clear_screen()
     print("============================================================")
-    print("  HP Chromebook 14 (Falco) - ChromeOS Flex Touchpad Fix")
+    print("  HP Chromebook 14 (Falco) - Touchpad Fix & BIOS Utility")
     print("============================================================")
     print("  Provided 'AS IS' without warranty (BSD-3-Clause LICENSE).")
     print("  Stock ChromeOS Flex (/efi/boot/*) is never overwritten.")
@@ -849,20 +1002,21 @@ def main(argv: list[str] | None = None) -> int:
         show_status_header(payload_dir, online)
         print(
             """
-  Installation Options:
+  ChromeOS Flex Touchpad Fix:
     1) Install Standard Fix      (Touchpad fix only - NO Dev Mode) [Recommended]
     2) Install Dev Mode Fix      (Touchpad fix + crosh shell & sudo)
     3) Install BOTH Side-by-Side (Standard + Dev Mode)
 
   Boot & Update Options:
     4) Select Default Boot Entry (Original / Standard / Dev Mode)
-    5) Check for Updates         (Download latest or specific version to USB)
+    5) Check for Updates         (Download latest or specific crdyboot release)
     6) Re-key Installed Binaries (After a Google vboot key rotation)
     7) Uninstall Falco Fix       (Restore stock ChromeOS Flex only)
 
-  Utilities:
-    8) Wi-Fi / Network Setup
-    9) Open Root Shell           (Troubleshooting)
+  BIOS & Utilities:
+    8) MrChromebox BIOS Utility  (Flash/Update UEFI BIOS & Backup to USB/SD)
+    9) Wi-Fi / Network Setup
+    S) Open Root Shell           (Troubleshooting)
     R) Reboot
     P) Power Off
 """
@@ -898,10 +1052,12 @@ def main(argv: list[str] | None = None) -> int:
                 run_install_sh(payload_dir, ["--uninstall"])
             pause()
         elif choice == "8":
+            mrchromebox_menu(MRCBX_DIR, BACKUP_DIR)
+        elif choice == "9":
             if not try_wired_dhcp():
                 setup_wifi_interactive()
             pause()
-        elif choice == "9":
+        elif choice == "s":
             print("\nDropping to bash shell. Type 'exit' to return to the wizard.\n")
             subprocess.run(["bash"])
         elif choice == "r":
