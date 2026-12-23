@@ -19,14 +19,14 @@ A tiny (**256 MiB raw / ~70–90 MB zipped**), self-contained UEFI Linux USB ima
 
 ---
 
-## Step 1: Flash the USB Drive
+## Step 1: Flash the USB Drive or SD Card
 
-Download **`falco-usb-installer.bin.zip`** from GitHub Releases (or the Actions artifact on this branch) and flash it to any USB drive (512 MB or larger):
+Download **`falco-usb-installer.bin.zip`** from GitHub Releases (or unzip the GitHub Actions artifact first if testing from a branch) and flash it to any **USB drive or SD card (512 MB or larger)**—on HP Chromebook 14 (`falco`), the built-in SD card reader is USB-attached and boots directly from MrChromebox UEFI. *(For SD cards, make sure the physical write-protect slider on the side is unlocked.)*
 
 ### Option A: From ChromeOS Flex itself (using Chromebook Recovery Utility)
 1. Install/open the **Chromebook Recovery Utility** Chrome extension (with an external USB mouse).
-2. Click the gear icon (⚙) → **Use local image**.
-3. Select **`falco-usb-installer.bin.zip`** directly and write it to your USB drive.
+2. Unzip `falco-usb-installer.bin.zip` to extract **`falco-usb-installer.bin`** (Chromebook Recovery Utility accepts `.bin` directly and avoids any ZIP-wrapper issues).
+3. Click the gear icon (⚙) → **Use local image** → select **`falco-usb-installer.bin`** and write it to your USB drive or SD card.
 
 ### Option B: BalenaEtcher (Windows / macOS / Linux)
 1. Open **BalenaEtcher** → **Flash from file** → select **`falco-usb-installer.bin.zip`**.

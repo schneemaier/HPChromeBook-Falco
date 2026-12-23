@@ -12,8 +12,12 @@ mount -t devpts devpts /dev/pts
 mount -t tmpfs tmpfs /run
 mount -t tmpfs tmpfs /tmp
 
-# Populate device nodes and bring up loopback
+# Load UEFI GOP framebuffer immediately so the screen shows progress instead of staying blank
+modprobe simpledrm 2>/dev/null || true
 mdev -s 2>/dev/null || true
+echo "Falco USB Installer: initializing hardware and drivers..."
+
+# Bring up loopback
 ip link set lo up 2>/dev/null || true
 
 # Mount efivarfs so efibootmgr can read and update UEFI NVRAM
@@ -33,19 +37,21 @@ for _pass in 1 2; do
   sleep 1
 done
 
-# Ensure essential modules for Falco hardware + QEMU testing are loaded
+# Ensure essential modules for Falco hardware (including USB/SD reader) + QEMU testing are loaded
 for mod in \
-  vfat fat nls_cp437 nls_iso8859_1 nls_utf8 \
+  simpledrm vfat fat nls_cp437 nls_iso8859_1 nls_utf8 \
   i8042 atkbd usbhid hid_generic evdev \
-  ahci sd_mod usb_storage uas xhci_pci ehci_pci \
-  nvme mmc_block sdhci_pci virtio_pci virtio_blk virtio_scsi \
+  ahci sd_mod usb_storage uas ums_realtek xhci_pci ehci_pci \
+  rtsx_usb rtsx_usb_sdmmc rtsx_pci rtsx_pci_sdmmc mmc_block sdhci_pci \
+  nvme virtio_pci virtio_blk virtio_scsi \
   ath9k af_packet ccm ctr gcm cmac aesni_intel
 do
   modprobe -q "$mod" 2>/dev/null || true
 done
 mdev -s 2>/dev/null || true
 
-# Locate and mount the writable FAT32 USB partition labeled FALCO_USB
+echo "Falco USB Installer: looking for FALCO_USB partition..."
+# Locate and mount the writable FAT32 USB/SD partition labeled FALCO_USB
 USB_DEV=""
 for _i in 1 2 3 4 5 6 7 8 9 10 11 12; do
   USB_DEV="$(blkid -L FALCO_USB 2>/dev/null || true)"
@@ -57,6 +63,7 @@ for _i in 1 2 3 4 5 6 7 8 9 10 11 12; do
 done
 
 if [ -n "$USB_DEV" ] && [ -b "$USB_DEV" ]; then
+  echo "Falco USB Installer: mounting $USB_DEV at /mnt/usb..."
   mount -t vfat -o rw,umask=0022,shortname=mixed "$USB_DEV" /mnt/usb || \
     echo "WARNING: Failed to mount $USB_DEV at /mnt/usb"
 else

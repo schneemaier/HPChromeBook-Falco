@@ -743,6 +743,12 @@ def run_smoke_test(payload_dir: pathlib.Path) -> int:
         if res.returncode != 0:
             errors.append(f"efibootmgr failed: {res.stderr.strip()}")
 
+    fb0 = pathlib.Path("/dev/fb0")
+    if not fb0.exists():
+        errors.append("/dev/fb0 framebuffer missing (simpledrm/display driver did not attach)")
+    else:
+        print("  framebuffer fb0 : OK (/dev/fb0 present)")
+
     if not is_usb_writable(payload_dir):
         errors.append(f"Payload dir {payload_dir} is not writable")
     else:

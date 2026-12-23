@@ -151,7 +151,10 @@ KVER="$(basename "$(echo "${ROOTFS}"/lib/modules/*)")"
 MODDIR="${ROOTFS}/lib/modules/${KVER}/kernel"
 echo "Kernel version: ${KVER}"
 for prune in \
-  drivers/gpu \
+  drivers/gpu/drm/amd \
+  drivers/gpu/drm/nouveau \
+  drivers/gpu/drm/radeon \
+  drivers/gpu/drm/xe \
   sound \
   drivers/media \
   drivers/infiniband \
@@ -204,7 +207,7 @@ chroot "${ROOTFS}" /sbin/depmod -a "${KVER}"
 echo "--- Verify kmod & modules.dep in rootfs ---"
 ls -la "${ROOTFS}/sbin/modprobe" "${ROOTFS}/lib/modules/${KVER}/modules.dep"
 chroot "${ROOTFS}" /sbin/modprobe --version
-grep -E "efivarfs|usb-storage|xhci-pci|ath9k|vfat" "${ROOTFS}/lib/modules/${KVER}/modules.dep" | head -n 10 || true
+grep -E "simpledrm|efivarfs|usb-storage|ums-realtek|xhci-pci|ath9k|vfat" "${ROOTFS}/lib/modules/${KVER}/modules.dep" | head -n 15 || true
 
 # Prune docs, caches, and Python stdlib test suites
 rm -rf \
@@ -248,9 +251,12 @@ insmod fat
 insmod search_label
 insmod all_video
 insmod efi_gop
+insmod efi_uga
 insmod linux
 
 search --no-floppy --label --set=root FALCO_USB
+set gfxmode=auto
+set gfxpayload=keep
 set timeout=2
 set default=0
 
@@ -259,17 +265,17 @@ if [ -f ($root)/falco-payload/grub-extra.cfg ]; then
 fi
 
 menuentry "Falco ChromeOS Flex Touchpad Fix Installer" {
-  linux ($root)/boot/vmlinuz-lts quiet loglevel=3 vt.global_cursor_default=1 console=tty0
+  linux ($root)/boot/vmlinuz-lts loglevel=3 fbcon=nodefer vt.global_cursor_default=1 console=tty0
   initrd ($root)/boot/initramfs-falco.gz
 }
 
-menuentry "Falco Installer (Debug / Serial Console)" {
-  linux ($root)/boot/vmlinuz-lts loglevel=7 console=tty0 console=ttyS0,115200
+menuentry "Falco Installer (Verbose Debug)" {
+  linux ($root)/boot/vmlinuz-lts loglevel=7 fbcon=nodefer vt.global_cursor_default=1 console=tty0 console=ttyS0,115200
   initrd ($root)/boot/initramfs-falco.gz
 }
 
 menuentry "Falco Installer (Automated Smoke Test)" {
-  linux ($root)/boot/vmlinuz-lts quiet loglevel=3 console=ttyS0,115200 falco.smoketest=1
+  linux ($root)/boot/vmlinuz-lts quiet loglevel=3 fbcon=nodefer console=ttyS0,115200 falco.smoketest=1
   initrd ($root)/boot/initramfs-falco.gz
 }
 EOF
