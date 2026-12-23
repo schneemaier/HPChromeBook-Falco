@@ -137,20 +137,8 @@ jobs:
             OUT_FILE="dist/crdybootx64-${VARIANT}.efi"
             cp build-src/crdyboot/target/x86_64-unknown-uefi/release/crdyboot.efi "${OUT_FILE}"
 
-            echo "--- Verify PE32+ .vbpubk section (${VARIANT}) ---"
-            python3 flex-crdyboot/inject_vbpubk.py inspect "${OUT_FILE}"
-
-            echo "--- Verify embedded cmdline strings (${VARIANT}) ---"
-            grep -a -q "initcall_blacklist=chromeos_laptop_init" "${OUT_FILE}"
-            if [ "${VARIANT}" = "devmode" ]; then
-              grep -a -q "cros_debug" "${OUT_FILE}"
-              grep -a -q "lsm=capability,yama,loadpin,safesetid,chromiumos,selinux" "${OUT_FILE}"
-            else
-              if grep -a -q "lsm=capability,yama,loadpin,safesetid,chromiumos,selinux" "${OUT_FILE}"; then
-                echo "ERROR: devmode LSM override leaked into standard binary!" >&2
-                exit 1
-              fi
-            fi
+            echo "--- Verify PE32+ .vbpubk section & embedded cmdline (${VARIANT}) ---"
+            python3 flex-crdyboot/inject_vbpubk.py verify --efi "${OUT_FILE}" --variant "${VARIANT}"
           done
 
           # Include installer helpers alongside binaries for convenience.

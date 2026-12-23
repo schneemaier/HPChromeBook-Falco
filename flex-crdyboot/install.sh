@@ -366,19 +366,8 @@ python3 "${INJECTOR}" inject \
   --target "${EFI_INPUT}" \
   --output "${STAGED_EFI}"
 
-# Sanity-check expected cmdline strings in the binary before installing.
-if ! grep -a -q "initcall_blacklist=chromeos_laptop_init" "${STAGED_EFI}"; then
-  die "Sanity check failed: ${EFI_INPUT} does not contain 'initcall_blacklist=chromeos_laptop_init'"
-fi
-if [[ "${VARIANT}" == "devmode" ]]; then
-  if ! grep -a -q "cros_debug" "${STAGED_EFI}"; then
-    die "Sanity check failed: --variant devmode selected, but ${EFI_INPUT} does not contain 'cros_debug'"
-  fi
-else
-  if grep -a -q "lsm=capability,yama,loadpin,safesetid,chromiumos,selinux" "${STAGED_EFI}"; then
-    die "Sanity check failed: --variant standard selected, but ${EFI_INPUT} looks like a devmode binary!"
-  fi
-fi
+# Sanity-check PE32+ .vbpubk and expected cmdline strings in the binary before installing.
+python3 "${INJECTOR}" verify --efi "${STAGED_EFI}" --variant "${VARIANT}"
 
 if [[ "${DRY_RUN}" -eq 1 ]]; then
   echo ""

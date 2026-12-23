@@ -244,14 +244,56 @@ def inspect_efi(efi_path: pathlib.Path) -> dict[str, object]:
     }
 
 
+def verify_efi(efi_path: pathlib.Path, variant: str) -> dict[str, object]:
+    """Validate PE32+ .vbpubk section and expected Falco cmdline strings."""
+    info = inspect_efi(efi_path)
+    data = efi_path.read_bytes()
+
+    touchpad_fix = b"initcall_blacklist=chromeos_laptop_init"
+    dev_lsm = b"lsm=capability,yama,loadpin,safesetid,chromiumos,selinux"
+
+    if touchpad_fix not in data:
+        raise ValueError(
+            f"{efi_path}: missing required touchpad fix parameter '{touchpad_fix.decode()}'"
+        )
+
+    if variant == "devmode":
+        if b"cros_debug" not in data or dev_lsm not in data:
+            raise ValueError(
+                f"{efi_path}: variant 'devmode' selected, but binary is missing devmode parameters"
+            )
+    elif variant == "standard":
+        if dev_lsm in data:
+            raise ValueError(
+                f"{efi_path}: variant 'standard' selected, but binary contains devmode LSM override"
+            )
+    else:
+        raise ValueError(f"Unknown variant: {variant}")
+
+    info["variant"] = variant
+    return info
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Inspect or copy the `.vbpubk` PE32+ section between crdyboot EFI binaries."
+        description="Inspect, verify, or copy the `.vbpubk` PE32+ section between crdyboot EFI binaries."
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_inspect = sub.add_parser("inspect", help="Inspect the .vbpubk section of an EFI binary.")
     p_inspect.add_argument("efi", type=pathlib.Path, help="Path to crdybootx64.efi")
+
+    p_verify = sub.add_parser(
+        "verify",
+        help="Validate PE32+ .vbpubk section and expected cmdline strings for a variant.",
+    )
+    p_verify.add_argument("--efi", type=pathlib.Path, required=True, help="Path to EFI binary")
+    p_verify.add_argument(
+        "--variant",
+        choices=("standard", "devmode"),
+        required=True,
+        help="Expected build variant (`standard` or `devmode`).",
+    )
 
     p_inject = sub.add_parser(
         "inject",
@@ -282,6 +324,12 @@ def main(argv: list[str] | None = None) -> int:
             info = inspect_efi(args.efi)
             for k, v in info.items():
                 print(f"{k}: {v}")
+            return 0
+        if args.cmd == "verify":
+            info = verify_efi(args.efi, args.variant)
+            print(f"Verified {args.efi} (variant={args.variant}):")
+            for k, v in info.items():
+                print(f"  {k}: {v}")
             return 0
         if args.cmd == "inject":
             info = inject_vbpubk(args.stock, args.target, args.output)

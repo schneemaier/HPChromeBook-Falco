@@ -80,7 +80,9 @@ def patch_linux_rs(source: str, extra_cmdline: str) -> str:
     indent = m.group(1)
     injection = (
         f"{indent}{MARKER}\n"
-        f'{indent}kernel_cmdline.push_str(" {extra}");\n'
+        f'{indent}const FALCO_CMDLINE_APPEND: &str = " {extra}";\n'
+        f'{indent}info!("falco cmdline append:{{FALCO_CMDLINE_APPEND}}");\n'
+        f"{indent}kernel_cmdline.push_str(core::hint::black_box(FALCO_CMDLINE_APPEND));\n"
         f"\n"
     )
     source = source[: m.start()] + injection + source[m.start() :]
