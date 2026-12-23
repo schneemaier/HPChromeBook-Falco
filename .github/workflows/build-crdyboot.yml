@@ -1,4 +1,4 @@
-name: Build Falco crdyboot (ChromeOS Flex Touchpad Fix)
+name: Build Falco crdyboot & USB Installer
 
 on:
   workflow_dispatch:
@@ -9,7 +9,7 @@ on:
         default: "b555d413ac8b8d15ef0ac8a6cc3442cb4d00e0ab"
         type: string
       publish_release:
-        description: "Publish a GitHub Release with both EFI binaries"
+        description: "Publish a GitHub Release with crdyboot binaries and USB installer image"
         required: false
         default: false
         type: boolean
@@ -21,12 +21,14 @@ on:
   push:
     branches:
       - main
+      - USBInstaller
     tags:
       - "v*"
     paths:
       - "flex-crdyboot/patch_crdyboot.py"
       - "flex-crdyboot/inject_vbpubk.py"
       - "flex-crdyboot/install.sh"
+      - "usb-installer/**"
       - ".github/workflows/build-crdyboot.yml"
 
 permissions:
@@ -36,6 +38,10 @@ jobs:
   build:
     name: Build crdybootx64 (standard & devmode)
     runs-on: ubuntu-latest
+    outputs:
+      crdyboot_sha: ${{ steps.meta.outputs.crdyboot_sha }}
+      crdyboot_short_sha: ${{ steps.meta.outputs.crdyboot_short_sha }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
 
     steps:
       - name: Checkout repository
@@ -57,8 +63,12 @@ jobs:
             zip
 
       - name: Clone upstream crdyboot and matching vboot_reference
+        id: meta
         env:
           CRDYBOOT_REF: ${{ inputs.crdyboot_ref || 'b555d413ac8b8d15ef0ac8a6cc3442cb4d00e0ab' }}
+          CUSTOM_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_FULL: ${{ github.ref }}
         run: |
           set -euo pipefail
           rm -rf build-src
@@ -68,9 +78,27 @@ jobs:
 
           ACTUAL_SHA="$(git -C build-src/crdyboot rev-parse HEAD)"
           SHORT_SHA="$(git -C build-src/crdyboot rev-parse --short=10 HEAD)"
-          echo "CRDYBOOT_SHA=${ACTUAL_SHA}" >> "$GITHUB_ENV"
-          echo "CRDYBOOT_SHORT_SHA=${SHORT_SHA}" >> "$GITHUB_ENV"
-          echo "Checked out crdyboot @ ${ACTUAL_SHA}"
+          if [[ "${REF_FULL}" == refs/tags/v* ]]; then
+            TAG="${REF_NAME}"
+          elif [ -n "${CUSTOM_TAG}" ]; then
+            TAG="${CUSTOM_TAG}"
+          else
+            TAG="dev-${SHORT_SHA}"
+          fi
+
+          {
+            echo "CRDYBOOT_SHA=${ACTUAL_SHA}"
+            echo "CRDYBOOT_SHORT_SHA=${SHORT_SHA}"
+            echo "RELEASE_TAG=${TAG}"
+          } >> "$GITHUB_ENV"
+
+          {
+            echo "crdyboot_sha=${ACTUAL_SHA}"
+            echo "crdyboot_short_sha=${SHORT_SHA}"
+            echo "release_tag=${TAG}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Checked out crdyboot @ ${ACTUAL_SHA} (version label: ${TAG})"
 
           # Parse VBOOT_REFERENCE_REPO and VBOOT_REFERENCE_REV directly from xtask/src/setup.rs
           # so newer crdyboot refs automatically fetch their matching vboot_reference commit.
@@ -166,11 +194,12 @@ jobs:
               LICENSE
           )
 
-      - name: Upload build artifacts
+      - name: Upload crdyboot build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: falco-crdyboot-${{ env.CRDYBOOT_SHORT_SHA }}
           path: |
+            dist/falco-crdyboot.zip
             dist/crdybootx64-standard.efi
             dist/crdybootx64-devmode.efi
             dist/SHA256SUMS.txt
@@ -179,10 +208,102 @@ jobs:
             dist/LICENSE
           if-no-files-found: error
 
-      - name: Publish GitHub Release
-        if: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release) }}
+  build-usb-image:
+    name: Build & QEMU-test mini UEFI USB installer image
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download crdyboot payload artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: falco-crdyboot-${{ needs.build.outputs.crdyboot_short_sha }}
+          path: dist
+
+      - name: Install USB image builder & QEMU UEFI test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            curl \
+            tar \
+            cpio \
+            gzip \
+            dosfstools \
+            mtools \
+            gdisk \
+            grub-efi-amd64-bin \
+            grub-common \
+            kmod \
+            zip \
+            python3 \
+            qemu-system-x86 \
+            ovmf
+
+      - name: Build mini UEFI USB installer image
+        env:
+          PAYLOAD_VERSION: ${{ needs.build.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          chmod +x usb-installer/build-usb-image.sh usb-installer/test-qemu.sh usb-installer/init usb-installer/wizard.py
+          mkdir -p dist-usb
+          sudo ./usb-installer/build-usb-image.sh \
+            --payload-dir dist \
+            --version "${PAYLOAD_VERSION}" \
+            --output dist-usb/falco-usb-installer.bin
+          sudo chown "$(id -u):$(id -g)" dist-usb/falco-usb-installer.bin
+
+      - name: Run automated QEMU + OVMF UEFI boot smoke test
+        run: |
+          set -euo pipefail
+          ./usb-installer/test-qemu.sh dist-usb/falco-usb-installer.bin
+
+      - name: Package zipped USB image and checksum
+        run: |
+          set -euo pipefail
+          (
+            cd dist-usb
+            zip -9 falco-usb-installer.bin.zip falco-usb-installer.bin
+            sha256sum falco-usb-installer.bin.zip > falco-usb-installer.bin.zip.sha256
+            ls -lh falco-usb-installer.bin falco-usb-installer.bin.zip
+            cat falco-usb-installer.bin.zip.sha256
+          )
+
+      - name: Upload USB installer image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: falco-usb-installer-${{ needs.build.outputs.crdyboot_short_sha }}
+          path: |
+            dist-usb/falco-usb-installer.bin.zip
+            dist-usb/falco-usb-installer.bin.zip.sha256
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build, build-usb-image]
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release) }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download crdyboot payload artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: falco-crdyboot-${{ needs.build.outputs.crdyboot_short_sha }}
+          path: release-assets
+
+      - name: Download USB installer image artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: falco-usb-installer-${{ needs.build.outputs.crdyboot_short_sha }}
+          path: release-assets
+
+      - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CRDYBOOT_SHA: ${{ needs.build.outputs.crdyboot_sha }}
+          CRDYBOOT_SHORT_SHA: ${{ needs.build.outputs.crdyboot_short_sha }}
           CUSTOM_TAG: ${{ inputs.release_tag }}
           REF_NAME: ${{ github.ref_name }}
           REF_FULL: ${{ github.ref }}
@@ -196,19 +317,20 @@ jobs:
             TAG="crdyboot-falco-$(date -u +%Y%m%d)-${CRDYBOOT_SHORT_SHA}"
           fi
 
-          SUMS="$(cat dist/SHA256SUMS.txt)"
+          SUMS="$(cat release-assets/SHA256SUMS.txt)"
+          USB_SUM="$(cat release-assets/falco-usb-installer.bin.zip.sha256)"
+
           cat > release-notes.md <<EOF
-          Patched upstream \`crdyboot\` (\`${CRDYBOOT_SHA}\`) for **HP Chromebook 14 (\`falco\`)** running ChromeOS Flex 6.12+ (M146+) on MrChromebox UEFI firmware.
+          Patched upstream \`crdyboot\` (\`${CRDYBOOT_SHA}\`) and mini bootable UEFI USB installer for **HP Chromebook 14 (\`falco\`)** running ChromeOS Flex 6.12+ (M146+) on MrChromebox UEFI firmware.
 
-          Both binaries keep **vboot kernel signature verification enabled**. Always install using \`install.sh\` (do **not** copy the raw \`.efi\` directly) so your device's stock Google \`.vbpubk\` public key is injected automatically.
+          Both \`crdyboot\` binaries keep **vboot kernel signature verification enabled**. Always install using the bootable USB installer or \`install.sh\` (do **not** copy the raw \`.efi\` directly) so your device's stock Google \`.vbpubk\` public key is injected automatically.
 
-          ### Included Variants
-          - **\`crdybootx64-standard.efi\`** *(Recommended)* — Touchpad fix only (no Developer Mode):
-            \`initcall_blacklist=chromeos_laptop_init\`
-          - **\`crdybootx64-devmode.efi\`** — Touchpad fix + Developer Mode (\`crosh\` \`shell\` + \`sudo\`):
-            \`initcall_blacklist=chromeos_laptop_init cros_debug lsm=capability,yama,loadpin,safesetid,chromiumos,selinux\`
+          ### Option 1: Easiest — Mini Bootable USB Installer (\`falco-usb-installer.bin.zip\`)
+          1. Download \`falco-usb-installer.bin.zip\` (~70–90 MB) and flash to any USB stick using **Chromebook Recovery Utility**, **BalenaEtcher**, **Rufus**, or \`dd\`.
+          2. Boot your Falco from the USB (\`ESC\` → Boot Manager → USB).
+          3. Follow the on-screen menu to optionally update online (persists to USB), install **Standard**, **Dev Mode**, or **Both**, and pick your default boot entry.
 
-          ### Quick Install from Ubuntu (Live USB)
+          ### Option 2: Manual Install from Ubuntu Live USB (\`falco-crdyboot.zip\`)
           \`\`\`bash
           curl -fLO https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/falco-crdyboot.zip
           unzip falco-crdyboot.zip -d falco-crdyboot && cd falco-crdyboot
@@ -219,40 +341,44 @@ jobs:
           \`\`\`
           *(Replace \`standard\` with \`devmode\` for Developer Mode, or install both side-by-side.)*
 
+          ### Included Variants
+          - **\`crdybootx64-standard.efi\`** *(Recommended)* — Touchpad fix only (no Developer Mode):
+            \`initcall_blacklist=chromeos_laptop_init\`
+          - **\`crdybootx64-devmode.efi\`** — Touchpad fix + Developer Mode (\`crosh\` \`shell\` + \`sudo\`):
+            \`initcall_blacklist=chromeos_laptop_init cros_debug lsm=capability,yama,loadpin,safesetid,chromiumos,selinux\`
+
           ### SHA-256 Checksums
           \`\`\`text
           ${SUMS}
+          ${USB_SUM}
           \`\`\`
 
           ### License & Disclaimer
           Distributed under the [BSD 3-Clause License](https://github.com/${GITHUB_REPOSITORY}/blob/main/LICENSE) (see bundled \`LICENSE\`). Provided **"AS IS" without warranty of any kind**—use at your own risk.
 
-          See [\`flex-crdyboot/README.md\`](https://github.com/${GITHUB_REPOSITORY}/blob/main/flex-crdyboot/README.md) for root-cause details, re-keying after Google key rotations, and uninstall/rollback instructions.
+          See [\`usb-installer/README.md\`](https://github.com/${GITHUB_REPOSITORY}/blob/main/usb-installer/README.md) and [\`flex-crdyboot/README.md\`](https://github.com/${GITHUB_REPOSITORY}/blob/main/flex-crdyboot/README.md) for full details.
           EOF
+
+          ASSETS=(
+            release-assets/falco-usb-installer.bin.zip
+            release-assets/falco-usb-installer.bin.zip.sha256
+            release-assets/falco-crdyboot.zip
+            release-assets/crdybootx64-standard.efi
+            release-assets/crdybootx64-devmode.efi
+            release-assets/SHA256SUMS.txt
+            release-assets/install.sh
+            release-assets/inject_vbpubk.py
+            release-assets/LICENSE
+          )
 
           if gh release view "${TAG}" >/dev/null 2>&1; then
             echo "Release ${TAG} already exists; updating assets and release notes in-place..."
-            gh release upload "${TAG}" \
-              dist/falco-crdyboot.zip \
-              dist/crdybootx64-standard.efi \
-              dist/crdybootx64-devmode.efi \
-              dist/SHA256SUMS.txt \
-              dist/install.sh \
-              dist/inject_vbpubk.py \
-              dist/LICENSE \
-              --clobber
+            gh release upload "${TAG}" "${ASSETS[@]}" --clobber
             gh release edit "${TAG}" \
               --title "Falco crdyboot ${TAG}" \
               --notes-file release-notes.md
           else
-            gh release create "${TAG}" \
-              dist/falco-crdyboot.zip \
-              dist/crdybootx64-standard.efi \
-              dist/crdybootx64-devmode.efi \
-              dist/SHA256SUMS.txt \
-              dist/install.sh \
-              dist/inject_vbpubk.py \
-              dist/LICENSE \
+            gh release create "${TAG}" "${ASSETS[@]}" \
               --title "Falco crdyboot ${TAG}" \
               --notes-file release-notes.md
           fi

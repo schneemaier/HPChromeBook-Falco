@@ -1,0 +1,96 @@
+#!/bin/sh
+# PID 1 init for the Falco ChromeOS Flex mini USB installer (Alpine initramfs).
+
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export TERM=linux
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /run /tmp /mnt/usb
+mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /run
+mount -t tmpfs tmpfs /tmp
+
+# Populate device nodes and bring up loopback
+mdev -s 2>/dev/null || true
+ip link set lo up 2>/dev/null || true
+
+# Mount efivarfs so efibootmgr can read and update UEFI NVRAM
+modprobe efivarfs 2>/dev/null || true
+if [ -d /sys/firmware/efi/efivars ]; then
+  mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null || true
+fi
+
+# Autoload PCI/USB/ACPI/input/storage/network drivers via modalias (2 passes for nested buses)
+for _pass in 1 2; do
+  find /sys/devices -name modalias -exec cat {} + 2>/dev/null \
+    | sort -u \
+    | xargs -r modprobe -abq 2>/dev/null || true
+  mdev -s 2>/dev/null || true
+  sleep 1
+done
+
+# Ensure essential modules for Falco hardware + QEMU testing are loaded
+for mod in \
+  vfat fat nls_cp437 nls_iso8859_1 nls_utf8 \
+  i8042 atkbd usbhid hid_generic evdev \
+  ahci sd_mod usb_storage uas xhci_pci ehci_pci \
+  nvme mmc_block sdhci_pci virtio_pci virtio_blk virtio_scsi \
+  ath9k af_packet ccm ctr gcm cmac aesni_intel
+do
+  modprobe -q "$mod" 2>/dev/null || true
+done
+mdev -s 2>/dev/null || true
+
+# Locate and mount the writable FAT32 USB partition labeled FALCO_USB
+USB_DEV=""
+for _i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  USB_DEV="$(blkid -L FALCO_USB 2>/dev/null || true)"
+  if [ -n "$USB_DEV" ] && [ -b "$USB_DEV" ]; then
+    break
+  fi
+  mdev -s 2>/dev/null || true
+  sleep 1
+done
+
+if [ -n "$USB_DEV" ] && [ -b "$USB_DEV" ]; then
+  mount -t vfat -o rw,umask=0022,shortname=mixed "$USB_DEV" /mnt/usb 2>/dev/null || \
+    echo "WARNING: Failed to mount $USB_DEV at /mnt/usb"
+else
+  echo "WARNING: Could not find partition with label FALCO_USB"
+fi
+
+# Prefer the writable wizard on the USB partition (so self-updates can upgrade it),
+# falling back to the baked-in copy in the initramfs.
+WIZARD="/mnt/usb/falco-payload/wizard.py"
+if [ ! -f "$WIZARD" ]; then
+  WIZARD="/usr/local/bin/falco-wizard.py"
+fi
+
+# Automated QEMU smoke test path
+if grep -q "falco\.smoketest=1" /proc/cmdline; then
+  python3 "$WIZARD" --smoke-test
+  RC=$?
+  sync
+  umount /mnt/usb 2>/dev/null || true
+  sync
+  echo "SMOKETEST_EXIT_CODE=$RC"
+  poweroff -f
+  sleep 5
+fi
+
+# Interactive console loop (never exit PID 1 to avoid kernel panic)
+TTY_DEV="/dev/tty1"
+if [ ! -c "$TTY_DEV" ]; then
+  TTY_DEV="/dev/console"
+fi
+
+while true; do
+  if [ -f "$WIZARD" ]; then
+    setsid -c /bin/sh -c "python3 '$WIZARD'" <"$TTY_DEV" >"$TTY_DEV" 2>&1
+  else
+    echo "ERROR: Wizard script not found! Starting recovery shell..." >"$TTY_DEV"
+  fi
+  setsid -c /bin/bash <"$TTY_DEV" >"$TTY_DEV" 2>&1 || setsid -c /bin/sh <"$TTY_DEV" >"$TTY_DEV" 2>&1
+done
