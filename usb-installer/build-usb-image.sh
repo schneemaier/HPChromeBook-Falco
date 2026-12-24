@@ -136,6 +136,7 @@ printf '%s\n%s\n' "${MAIN_REPO}" "${COMM_REPO}" > "${ROOTFS}/etc/apk/repositorie
     pciutils-libs \
     zlib \
     musl-fts \
+    musl-utils \
     linux-firmware-none \
     linux-lts
 
@@ -143,7 +144,7 @@ printf '%s\n%s\n' "${MAIN_REPO}" "${COMM_REPO}" > "${ROOTFS}/etc/apk/repositorie
 if [[ ! -e "${ROOTFS}/sbin/mdev" || ! -e "${ROOTFS}/sbin/poweroff" ]]; then
   chroot "${ROOTFS}" /bin/busybox --install -s
 fi
-for bin in /bin/bash /usr/bin/python3 /usr/bin/curl /usr/bin/efibootmgr /bin/lsblk /sbin/blkid /usr/sbin/iw /sbin/wpa_supplicant /usr/sbin/dmidecode /bin/tar /usr/bin/sha1sum /usr/bin/md5sum; do
+for bin in /bin/bash /usr/bin/python3 /usr/bin/curl /usr/bin/efibootmgr /bin/lsblk /sbin/blkid /usr/sbin/iw /sbin/wpa_supplicant /usr/sbin/dmidecode /bin/tar /usr/bin/sha1sum /usr/bin/md5sum /usr/bin/ldd; do
   if [[ ! -e "${ROOTFS}${bin}" && ! -e "${ROOTFS}/usr${bin}" ]]; then
     # Search anywhere in rootfs PATH
     name="$(basename "${bin}")"

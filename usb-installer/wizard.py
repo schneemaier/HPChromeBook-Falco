@@ -841,6 +841,13 @@ def run_smoke_test(payload_dir: pathlib.Path) -> int:
     else:
         print("  iomem=relaxed   : OK")
 
+    # Verify MrChromebox's exact musl detection check (`ldd /bin/sh | grep -q musl`) succeeds
+    ldd_res = run_cmd(["bash", "-c", "ldd /bin/sh 2>/dev/null | grep -q musl"], capture=True)
+    if ldd_res.returncode != 0:
+        errors.append("ldd /bin/sh did not report musl (MrChromebox would download glibc flashrom)")
+    else:
+        print("  ldd musl detect : OK")
+
     efivars = pathlib.Path("/sys/firmware/efi/efivars")
     if not efivars.is_dir():
         errors.append("/sys/firmware/efi/efivars is not available")
