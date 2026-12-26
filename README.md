@@ -10,6 +10,13 @@ Resources and fixes for the **HP Chromebook 14 (`falco`, Intel Haswell Celeron 2
   - **Dev Mode variant**: touchpad fix + Developer Mode (`cros_debug` and Landlock disabled so `crosh` `shell` + `sudo` work), keeping vboot signature checks intact.
 - **`overlay-falco/`, `chipset-hsw/`, `project-freon/`** — Archived legacy ChromiumOS board overlays for reference.
 
+## Upstream Kernel Fix Status
+
+An upstream Linux kernel patch fixing the root cause—**`[PATCH] platform/chrome: chromeos_laptop: skip I2C clients already in ACPI`** by Matt DeVillier (MrChromebox)—was submitted on December 25, 2026: [lore.kernel.org/chrome-platform](https://lore.kernel.org/chrome-platform/20261225193536.3188834-1-matt.devillier@gmail.com/T/#u).
+
+- **Safe now and after the patch ships:** This `crdyboot` workaround (`initcall_blacklist=chromeos_laptop_init`) is safe to use while waiting for the upstream kernel patch to land and reach ChromeOS Flex Stable, and **remains completely safe even after the patch is released**. On `falco` with MrChromebox UEFI firmware, the touchpad (`CYAP0000:00`) is defined natively in ACPI, so skipping `chromeos_laptop_init` causes no conflict with the patched kernel.
+- **Easy to switch back anytime:** Stock `/efi/boot/*` and the original `ChromeOS Flex` boot entry are never modified. Once a future ChromeOS Flex update includes the upstream kernel fix, you can test native boot (`ESC` → Boot Manager → `ChromeOS Flex`) and optionally switch back to stock boot or uninstall the workaround.
+
 ## Credits & Disclosure
 
 The troubleshooting scripts, GitHub Actions workflows, and documentation in [`flex-crdyboot/`](flex-crdyboot/README.md) were created with assistance from **Google Antigravity** and tested/verified on real HP Chromebook 14 (`falco`) hardware.
