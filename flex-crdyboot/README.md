@@ -82,6 +82,13 @@ Starting with ChromeOS Flex's upgrade from Linux 6.6 to Linux 6.12 (around M146)
    ```
 4. MrChromebox's `falco` ACPI table already defines `CYAP0000:00` cleanly with its proper IOAPIC interrupt. Passing `initcall_blacklist=chromeos_laptop_init` on the kernel command line stops `chromeos_laptop` from running so ACPI binds the touchpad cleanly—no custom kernel needed.
 
+### Upstream Kernel Fix Status
+
+An upstream Linux kernel patch fixing this race condition—**`[PATCH] platform/chrome: chromeos_laptop: skip I2C clients already in ACPI`** by Matt DeVillier (MrChromebox)—was submitted on December 25, 2026: [lore.kernel.org/chrome-platform](https://lore.kernel.org/chrome-platform/20261225193536.3188834-1-matt.devillier@gmail.com/T/#u).
+
+- **Safe before and after the patch is released:** Using this `crdyboot` workaround (`initcall_blacklist=chromeos_laptop_init`) is safe until the upstream fix reaches ChromeOS Flex Stable **and remains completely safe even after that update ships**. On `falco` with MrChromebox UEFI, `chromeos_laptop` has no remaining non-ACPI hardware to initialize, so keeping `initcall_blacklist=chromeos_laptop_init` active causes no issues with a patched kernel.
+- **Switching back later:** Because stock `/efi/boot/*` and the original `ChromeOS Flex` UEFI entry are untouched, you can test whether a future ChromeOS Flex release fixes the touchpad natively (`ESC` → Boot Manager → `ChromeOS Flex`) and then switch back or run `sudo ./install.sh --uninstall` (or use the USB installer's Uninstall option) whenever you wish.
+
 ---
 
 ## How This Solution Works
